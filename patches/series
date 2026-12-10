@@ -1,1 +1,2 @@
 zebra-evpn-accept-lower-bgp-seq.patch
+zebra-nhg-reinstall-on-if-up.patch
