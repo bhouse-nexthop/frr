@@ -1,13 +1,14 @@
 #!/bin/bash
-# Build Ubuntu noble's frr source package with the patches in patches/.
+# Build deb.frrouting.org's noble frr source package with the patches in patches/.
 # Runs inside an ubuntu:24.04 container; the repository is mounted at /work
 # and the .debs land in /work/out.
 set -euo pipefail
 
 cd /work
-UBUNTU_VERSION=$(cat UBUNTU_VERSION)
-VERSION="${UBUNTU_VERSION}$(cat LOCAL_SUFFIX)"
-SRC_URL="https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/frr/${UBUNTU_VERSION}/frr_${UBUNTU_VERSION}.dsc"
+FRR_VERSION=$(cat FRR_VERSION)
+VERSION="${FRR_VERSION}$(cat LOCAL_SUFFIX)"
+COMPONENT="frr-$(echo "$FRR_VERSION" | cut -d. -f1,2)"
+SRC_URL="https://deb.frrouting.org/frr/pool/${COMPONENT}/f/frr/frr_${FRR_VERSION}.dsc"
 
 export DEBIAN_FRONTEND=noninteractive
 export DEB_BUILD_OPTIONS="nocheck parallel=$(nproc)"
@@ -18,12 +19,19 @@ apt-get update -qq
 apt-get install -y -qq --no-install-recommends \
     build-essential devscripts equivs ca-certificates curl >/dev/null
 
+# libyang comes from the same repository
+curl -fsS https://deb.frrouting.org/frr/keys.gpg -o /usr/share/keyrings/frrouting.gpg
+echo "deb [signed-by=/usr/share/keyrings/frrouting.gpg] https://deb.frrouting.org/frr noble ${COMPONENT}" \
+    > /etc/apt/sources.list.d/frr.list
+apt-get update -qq
+
 rm -rf build out && mkdir -p build out
 cd build
 dget -q -u -d "$SRC_URL"
-dpkg-source -x "frr_${UBUNTU_VERSION}.dsc" src
+dpkg-source -x "frr_${FRR_VERSION}.dsc" src
 cd src
 
+mkdir -p debian/patches
 for p in $(cat /work/patches/series); do
     cp "/work/patches/$p" debian/patches/
     echo "$p" >> debian/patches/series

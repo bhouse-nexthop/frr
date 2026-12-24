@@ -21,7 +21,7 @@ jobs:
 
       - name: Version
         id: ver
-        run: echo "version=$(cat UBUNTU_VERSION)$(cat LOCAL_SUFFIX)" >> "$GITHUB_OUTPUT"
+        run: echo "version=$(cat FRR_VERSION)$(cat LOCAL_SUFFIX)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v4
         with:
@@ -37,4 +37,4 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" out
           gh release create "$GITHUB_REF_NAME" out/* \
             --title "frr ${{ steps.ver.outputs.version }} (noble)" \
-            --notes "Ubuntu noble frr ${{ steps.ver.outputs.version }}: $(cat UBUNTU_VERSION) plus the patches in patches/ at ${GITHUB_SHA::12}."
+            --notes "frr for Ubuntu noble ${{ steps.ver.outputs.version }}: $(cat FRR_VERSION) plus the patches in patches/ at ${GITHUB_SHA::12}."

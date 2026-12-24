@@ -1,2 +1,4 @@
-zebra-evpn-accept-lower-bgp-seq.patch
-zebra-nhg-reinstall-on-if-up.patch
+0001-zebra-unify-EVPN-neigh-MAC-linkage-through-ref-deref-helpers.patch
+0002-zebra-clean-up-EVPN-gw-MACIP-helper-paths.patch
+0003-zebra-advertise-SVI-IPs-that-move-between-VTEPs.patch
+0004-bgpd-resend-EVPN-MAC-IP-and-DAD-settings-when-registering-wi.patch

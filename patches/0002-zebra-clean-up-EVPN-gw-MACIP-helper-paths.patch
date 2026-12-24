@@ -1,0 +1,98 @@
+From 54f86b631d97d66e7137d07e7538b482fda4fa02 Mon Sep 17 00:00:00 2001
+From: Robin Christ <r.christ@partimus.com>
+Date: Mon, 10 Aug 2026 00:31:46 +0200
+Subject: [PATCH] zebra: clean up EVPN gw MACIP helper paths
+
+This commit removes dead MAC address computations and a stale NULL
+re-check. It also removes a misleading
+advertise_gw_macip_enabled(zevpn) call in the global knob branch,
+where zevpn is always NULL.
+
+In zebra_evpn_gw_macip_del, the code now uses n->mac. It no longer
+looks up the MAC again by n->emac.
+
+Signed-off-by: Robin Christ <r.christ@partimus.com>
+(cherry picked from commit f7cc6b5bc48faeacd3be05daa36c42299fa84ca7)
+---
+ zebra/zebra_evpn.c     | 13 +++----------
+ zebra/zebra_evpn_mac.c |  2 +-
+ zebra/zebra_vxlan.c    |  5 ++++-
+ 3 files changed, 8 insertions(+), 12 deletions(-)
+
+diff --git a/zebra/zebra_evpn.c b/zebra/zebra_evpn.c
+index 945ec8541f..ef738376eb 100644
+--- a/zebra/zebra_evpn.c
++++ b/zebra/zebra_evpn.c
+@@ -285,9 +285,6 @@ int zebra_evpn_del_macip_for_intf(struct interface *ifp,
+ 				  struct zebra_evpn *zevpn)
+ {
+ 	struct connected *c = NULL;
+-	struct ethaddr macaddr;
+-
+-	memcpy(&macaddr.octet, ifp->hw_addr, ETH_ALEN);
+ 
+ 	frr_each_safe (if_connected, ifp->connected, c) {
+ 		struct ipaddr ip;
+@@ -383,9 +380,6 @@ int zebra_evpn_advertise_subnet(struct zebra_evpn *zevpn, struct interface *ifp,
+ 				int advertise)
+ {
+ 	struct connected *c = NULL;
+-	struct ethaddr macaddr;
+-
+-	memcpy(&macaddr.octet, ifp->hw_addr, ETH_ALEN);
+ 
+ 	frr_each (if_connected, ifp->connected, c) {
+ 		struct prefix p;
+@@ -449,7 +443,7 @@ int zebra_evpn_gw_macip_del(struct interface *ifp, struct zebra_evpn *zevpn,
+ 		return 0;
+ 
+ 	/* mac entry should be present */
+-	mac = zebra_evpn_mac_lookup(zevpn, &n->emac);
++	mac = n->mac;
+ 	if (!mac) {
+ 		if (IS_ZEBRA_DEBUG_VXLAN)
+ 			zlog_debug("MAC %pEA doesn't exist for neigh %pIA on VNI %u",
+@@ -475,9 +469,8 @@ int zebra_evpn_gw_macip_del(struct interface *ifp, struct zebra_evpn *zevpn,
+ 	/* Delete this neighbor entry. */
+ 	zebra_evpn_neigh_del(zevpn, n);
+ 
+-	/* see if the mac needs to be deleted as well*/
+-	if (mac)
+-		zebra_evpn_deref_ip2mac(zevpn, mac);
++	/* see if the mac needs to be deleted as well */
++	zebra_evpn_deref_ip2mac(zevpn, mac);
+ 
+ 	return 0;
+ }
+diff --git a/zebra/zebra_evpn_mac.c b/zebra/zebra_evpn_mac.c
+index 6e0f1bbeeb..40fbe57dc1 100644
+--- a/zebra/zebra_evpn_mac.c
++++ b/zebra/zebra_evpn_mac.c
+@@ -1912,7 +1912,7 @@ static bool zebra_evpn_local_mac_update_fwd_info(struct zebra_mac *mac,
+ 	return es_change;
+ }
+ 
+-/* Notify Local MACs to the clienti, skips GW MAC */
++/* Notify Local MACs to the client, skips GW MAC */
+ static void zebra_evpn_send_mac_hash_entry_to_client(struct hash_bucket *bucket,
+ 						     void *arg)
+ {
+diff --git a/zebra/zebra_vxlan.c b/zebra/zebra_vxlan.c
+index 42ed7e1ea8..da68fcc87d 100644
+--- a/zebra/zebra_vxlan.c
++++ b/zebra/zebra_vxlan.c
+@@ -5917,7 +5917,10 @@ void zebra_vxlan_advertise_gw_macip(ZAPI_HANDLER_ARGS)
+ 
+ 		zvrf->advertise_gw_macip = advertise;
+ 
+-		if (advertise_gw_macip_enabled(zevpn))
++		/* zevpn is NULL in the global branch; the walkers re-check
++		 * the per-EVPN override themselves.
++		 */
++		if (advertise_gw_macip_enabled(NULL))
+ 			hash_iterate(zvrf->evpn_table,
+ 				     zebra_evpn_gw_macip_add_for_evpn_hash,
+ 				     NULL);
+-- 
+2.43.0
+
