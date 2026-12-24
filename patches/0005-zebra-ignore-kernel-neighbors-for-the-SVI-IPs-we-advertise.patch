@@ -1,0 +1,41 @@
+From f2efe014640fbbad6f34e9674f1bccb6b40b0903 Mon Sep 17 00:00:00 2001
+From: Brad House <bhouse@nexthop.ai>
+Date: Thu, 24 Dec 2026 23:07:02 +0000
+Subject: [PATCH] zebra: ignore kernel neighbors for the SVI IPs we advertise
+
+The kernel can hold a neighbor entry for an IP that has since moved to
+the SVI, with the MAC of the old holder. When zebra hears about that
+entry, on a state change or a restart, it links the IP to the old MAC
+and withdraws the route of the SVI IP. The IP is still on the SVI, but
+nothing advertises it.
+
+With advertise-svi-ip, ignore neighbors the kernel reports for an IP
+that is on the SVI. Its MAC is that of the SVI.
+
+Test this in the anycast gateway topotest.
+
+Signed-off-by: Brad House <bhouse@nexthop.ai>
+---
+ zebra/zebra_vxlan.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/zebra/zebra_vxlan.c b/zebra/zebra_vxlan.c
+index da68fcc87d..4b8085ba8c 100644
+--- a/zebra/zebra_vxlan.c
++++ b/zebra/zebra_vxlan.c
+@@ -4403,6 +4403,12 @@ int zebra_vxlan_handle_kernel_neigh_update(struct interface *ifp, struct interfa
+ 			   local_inactive ? "local_inactive " : "", dp_static ? "peer_sync " : "",
+ 			   zevpn->vni);
+ 
++	/* The kernel can hold a neighbor for an IP that has moved to the SVI
++	 * since. It must not replace the MAC we advertise the IP with.
++	 */
++	if (!is_own && zebra_evpn_svi_ip_lookup(zevpn, ip))
++		return 0;
++
+ 	/* Is this about a local neighbor or a remote one? */
+ 	if (!is_own)
+ 		return zebra_evpn_local_neigh_update(zevpn, ifp, ip, macaddr,
+-- 
+2.43.0
+

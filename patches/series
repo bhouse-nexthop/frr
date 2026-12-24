@@ -2,3 +2,4 @@
 0002-zebra-clean-up-EVPN-gw-MACIP-helper-paths.patch
 0003-zebra-advertise-SVI-IPs-that-move-between-VTEPs.patch
 0004-bgpd-resend-EVPN-MAC-IP-and-DAD-settings-when-registering-wi.patch
+0005-zebra-ignore-kernel-neighbors-for-the-SVI-IPs-we-advertise.patch

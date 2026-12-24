@@ -15,8 +15,9 @@ the stock package, unchanged.
 
 - **0001, 0002** ([FRRouting/frr#23014](https://github.com/FRRouting/frr/pull/23014)): zebra
   crashes on freed memory after an address moves to a host that had it as a remote neighbor.
-- **0003**: with `advertise-svi-ip`, an address that moves between hosts (a keepalived VIP) can
-  end up advertised by nobody, so other hosts keep sending to the old one.
+- **0003, 0005** ([FRRouting/frr#25082](https://github.com/FRRouting/frr/pull/25082)): with
+  `advertise-svi-ip`, an address that moves between hosts (a keepalived VIP) can end up
+  advertised by nobody, so other hosts keep sending to the old one.
 - **0004** ([FRRouting/frr#24864](https://github.com/FRRouting/frr/pull/24864)): bgpd sends
   `advertise-svi-ip` to zebra only once. If zebra isn't ready, the host never announces its own
   bridge addresses. This also makes duplicate address detection, on by default in bgpd, work
