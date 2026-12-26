@@ -1869,6 +1869,18 @@ static void interface_if_protodown(struct interface *ifp, bool protodown,
 			return;
 		}
 
+		/* An off the kernel refused can leave our flag on without a reason */
+		if (!protodown && !(zif->protodown_rc & ~ZEBRA_PROTODOWN_EXTERNAL)) {
+			if (IS_ZEBRA_DEBUG_EVPN_MH_ES || IS_ZEBRA_DEBUG_KERNEL)
+				zlog_debug("bond mbr %s protodown off recv'd and no reason of ours is set, skip reinstall",
+					   ifp->name);
+
+			frrtrace(5, frr_zebra, if_protodown, ifp, old_protodown, zif->protodown_rc,
+				 0, 11);
+
+			return;
+		}
+
 		if (IS_ZEBRA_DEBUG_EVPN_MH_ES || IS_ZEBRA_DEBUG_KERNEL)
 			zlog_debug(
 				"bond mbr %s reinstate protodown %s in the dplane",
