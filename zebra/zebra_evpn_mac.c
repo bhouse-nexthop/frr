@@ -194,6 +194,9 @@ int zebra_evpn_rem_mac_install(struct zebra_evpn *zevpn, struct zebra_mac *mac,
 	uint32_t nhg_id;
 	struct ipaddr vtep_ip;
 
+	if (!zevpn->vxlan_if)
+		return -1;
+
 	zif = zevpn->vxlan_if->info;
 	if (!zif)
 		return -1;
@@ -235,9 +238,9 @@ int zebra_evpn_rem_mac_install(struct zebra_evpn *zevpn, struct zebra_mac *mac,
 	vid = zebra_evpn_access_vid(zevpn);
 
 	/*
-	 * A MAC not remote is a local MAC of an ES that is down, redirected
-	 * to the ES peers (`zebra_evpn_es_local_mac_via_network_port()`): not
-	 * for the FPM, which only gets the remote MACs.
+	 * A MAC not remote is a local MAC redirected to the ES peers
+	 * (`zebra_evpn_es_mac_via_network_port()`): not for the FPM, which
+	 * only gets the remote MACs.
 	 */
 	res = dplane_rem_mac_add(zevpn->vxlan_if, br_ifp, vid, &mac->macaddr, vni->vni, &vtep_ip,
 				 sticky, nhg_id, was_static,
@@ -369,8 +372,7 @@ void zebra_evpn_rem_mac_net_entry_del(struct zebra_evpn *zevpn, const struct eth
  * flap flushes the entry. The FPM, too, would keep it as the remote MAC.
  * Delete it from both.
  */
-static void zebra_evpn_rem_es_mac_net_entry_del(struct zebra_evpn *zevpn,
-						const struct zebra_mac *mac)
+void zebra_evpn_rem_es_mac_net_entry_del(struct zebra_evpn *zevpn, const struct zebra_mac *mac)
 {
 	const struct zebra_if *zif;
 	const struct interface *br_ifp;
@@ -1559,6 +1561,37 @@ struct hash *zebra_mac_db_create(const char *desc)
 	return hash_create_size(8, mac_hash_keymake, mac_cmp, desc);
 }
 
+/* program a sync mac on the VxLAN device, through the ES peers' NHG */
+static int zebra_evpn_sync_mac_nw_install(struct zebra_mac *mac, bool set_inactive,
+					  bool force_clear_static, const char *caller)
+{
+	bool set_static = !force_clear_static && zebra_evpn_mac_is_static(mac);
+
+	if (!mac->zevpn->vxlan_if)
+		return -1;
+
+	if (IS_ZEBRA_DEBUG_EVPN_MH_MAC) {
+		char mac_buf[MAC_BUF_SIZE];
+
+		zlog_debug("%s: dp-%s sync-nw-mac vni %u mac %pEA es %s %s%s", caller,
+			   set_static ? "install" : "uninstall", mac->zevpn->vni, &mac->macaddr,
+			   mac->es->esi_str,
+			   zebra_evpn_zebra_mac_flag_dump(mac, mac_buf, sizeof(mac_buf)),
+			   set_inactive ? "inactive " : "");
+	}
+	if (set_static)
+		/* XXX - old_static needs to be computed more accurately */
+		zebra_evpn_rem_mac_install(mac->zevpn, mac, true);
+	else
+		/* forced: with the NHG inactive there may be no entry, and in
+		 * kernel mode the MAC goes when the kernel reports the delete
+		 */
+		zebra_evpn_rem_mac_uninstall(mac->zevpn, mac,
+					     !zebra_evpn_es_evi_find(mac->es, mac->zevpn));
+
+	return 0;
+}
+
 /* program sync mac flags in the dataplane  */
 int zebra_evpn_sync_mac_dp_install(struct zebra_mac *mac, bool set_inactive,
 				   bool force_clear_static, const char *caller)
@@ -1571,23 +1604,14 @@ int zebra_evpn_sync_mac_dp_install(struct zebra_mac *mac, bool set_inactive,
 	struct zebra_if *zif;
 	struct interface *br_ifp;
 
-	/* If the ES-EVI doesn't exist defer install. When the ES-EVI is
-	 * created we will attempt to install the mac entry again
+	/* Without an ES-EVI the ES port is not in this VNI, though an ES peer's
+	 * is: reach the host through the ES peers. When the ES-EVI is created
+	 * the entry moves to the access port.
 	 */
-	if (mac->es) {
-		struct zebra_evpn_es_evi *es_evi;
-
-		es_evi = zebra_evpn_es_evi_find(mac->es, mac->zevpn);
-		if (!es_evi) {
-			if (IS_ZEBRA_DEBUG_EVPN_MH_MAC)
-				zlog_debug("%s: dp-install sync-mac vni %u mac %pEA es %s 0x%x %sskipped, no es-evi",
-					   caller, zevpn->vni, &mac->macaddr,
-					   mac->es ? mac->es->esi_str : "-",
-					   mac->flags,
-					   set_inactive ? "inactive " : "");
-			return -1;
-		}
-	}
+	if (mac->es && (mac->es->flags & ZEBRA_EVPNES_LOCAL) &&
+	    !zebra_evpn_es_evi_find(mac->es, mac->zevpn))
+		return zebra_evpn_sync_mac_nw_install(mac, set_inactive, force_clear_static,
+						      caller);
 
 	/* get the access vlan from the vxlan_device */
 	zebra_evpn_mac_get_access_info(mac, &ifp, &vid);
@@ -1632,28 +1656,9 @@ int zebra_evpn_sync_mac_dp_install(struct zebra_mac *mac, bool set_inactive,
 	 * over the VxLAN-overlay/network-port if fast failover is not
 	 * supported and if the local ES is oper-down.
 	 */
-	if (mac->es && zebra_evpn_es_local_mac_via_network_port(mac->es)) {
-		if (IS_ZEBRA_DEBUG_EVPN_MH_MAC) {
-			char mac_buf[MAC_BUF_SIZE];
-
-			zlog_debug("dp-%s sync-nw-mac vni %u mac %pEA es %s %s%s",
-				   set_static ? "install" : "uninstall",
-				   zevpn->vni, &mac->macaddr,
-				   mac->es ? mac->es->esi_str : "-",
-				   zebra_evpn_zebra_mac_flag_dump(mac, mac_buf,
-								  sizeof(mac_buf)),
-				   set_inactive ? "inactive " : "");
-		}
-		if (set_static)
-			/* XXX - old_static needs to be computed more
-			 * accurately
-			 */
-			zebra_evpn_rem_mac_install(zevpn, mac, true);
-		else
-			zebra_evpn_rem_mac_uninstall(zevpn, mac, false);
-
-		return 0;
-	}
+	if (mac->es && zebra_evpn_es_local_mac_via_network_port(mac->es))
+		return zebra_evpn_sync_mac_nw_install(mac, set_inactive, force_clear_static,
+						      caller);
 
 	if (IS_ZEBRA_DEBUG_EVPN_MH_MAC) {
 		char mac_buf[MAC_BUF_SIZE];
@@ -2436,6 +2441,11 @@ int zebra_evpn_add_update_local_mac(struct zebra_vrf *zvrf,
 			old_static = zebra_evpn_mac_is_static(mac);
 			if (CHECK_FLAG(mac->flags, ZEBRA_MAC_STICKY))
 				mac_sticky = true;
+			/* learnt off the ES: drop the entry through the ES peers */
+			if (mac->es && old_static &&
+			    ((struct zebra_if *)ifp->info)->es_info.es != mac->es &&
+			    zebra_evpn_es_mac_via_network_port(mac->es, zevpn))
+				zebra_evpn_rem_es_mac_net_entry_del(zevpn, mac);
 			es_change = zebra_evpn_local_mac_update_fwd_info(mac,
 									 ifp,
 									 vid);
