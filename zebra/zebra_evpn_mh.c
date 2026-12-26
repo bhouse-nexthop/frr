@@ -1462,6 +1462,7 @@ static void zebra_evpn_nhg_mac_update(struct zebra_evpn_es *es)
 {
 	struct zebra_mac *mac;
 	struct listnode *node;
+
 	if (IS_ZEBRA_DEBUG_EVPN_MH_ES || IS_ZEBRA_DEBUG_EVPN_MH_MAC)
 		zlog_debug("mac update on es %s nhg %s", es->esi_str,
 			   (es->flags & ZEBRA_EVPNES_NHG_ACTIVE)
