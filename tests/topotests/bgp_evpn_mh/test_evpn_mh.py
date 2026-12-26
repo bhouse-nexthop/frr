@@ -786,6 +786,74 @@ def test_evpn_mac():
         assert result is None, assertmsg
 
 
+def check_mac_fdb(dut, mac, vid, want_dev):
+    """
+    The kernel bridge holds mac in vid on want_dev alone: the access port, or
+    the VxLAN device as an entry zebra installed (extern_learn).
+    """
+    entries = json.loads(dut.run("/sbin/bridge -j fdb show") or "[]")
+    have = {
+        e["ifname"]: e.get("flags", [])
+        for e in entries
+        if e.get("mac") == mac and e.get("vlan") == vid and e.get("master")
+    }
+    if list(have) != [want_dev]:
+        return "mac %s vlan %d want on %s only, have %s" % (mac, vid, want_dev, have)
+    if want_dev.startswith("vx-") and "extern_learn" not in have[want_dev]:
+        return "mac %s on %s not installed by zebra: %s" % (mac, want_dev, have)
+    return None
+
+
+def test_evpn_sync_mac_es_port_not_in_vni():
+    """
+    The ES port of torm12 leaves VLAN 1000 while torm11's stays. The host MAC
+    synced from torm11 must stay installed on torm12, through the ES peers on
+    vx-1000, and move back to the access port when the VLAN returns.
+    """
+
+    tgen = get_topogen()
+    local_host = tgen.gears["hostd11"]
+    torm12 = tgen.gears["torm12"]
+    vni = 1000
+    _, mac = compute_host_ip_mac(local_host.name)
+    esi = host_es_map.get(local_host.name)
+
+    def wait(what, fn, *args):
+        _, result = topotest.run_and_expect(partial(fn, *args), None, count=20, wait=1)
+        assert result is None, "{}: {}".format(what, result)
+
+    ping_anycast_gw(tgen)
+    wait("synced before", check_mac, torm12, vni, mac, "local", esi, "hostbond1")
+    # another VLAN stays on the port: the kernel's VLAN notification for a
+    # port left with none carries no VLAN list
+    torm12.run("/sbin/bridge vlan add vid 1001 dev hostbond1")
+    try:
+        torm12.run("/sbin/bridge vlan del vid 1000 dev hostbond1")
+        wait(
+            "kept on torm12 with the ES port out of the VLAN",
+            check_mac,
+            torm12,
+            vni,
+            mac,
+            "local",
+            esi,
+            "hostbond1",
+        )
+        wait(
+            "installed through the ES peers",
+            check_mac_fdb,
+            torm12,
+            mac,
+            1000,
+            "vx-1000",
+        )
+    finally:
+        torm12.run("/sbin/bridge vlan add vid 1000 untagged pvid dev hostbond1")
+        torm12.run("/sbin/bridge vlan del vid 1001 dev hostbond1")
+    ping_anycast_gw(tgen)
+    wait("back on the access port", check_mac_fdb, torm12, mac, 1000, "hostbond1")
+
+
 def test_evpn_df():
     """
     1. Check the DF role on all the PEs on rack-1.
